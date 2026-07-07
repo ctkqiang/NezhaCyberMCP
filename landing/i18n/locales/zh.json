@@ -86,7 +86,8 @@
     "button": "查看配置指南",
     "config_title": "添加到你的 MCP 配置——就这么简单",
     "tab_local": "本地运行",
-    "tab_lambda": "AWS Lambda"
+    "tab_remote": "远程连接",
+    "tab_sse": "SSE"
   },
   "install": {
     "badge": "安装指南",

@@ -240,21 +240,72 @@
               </div>
             </div>
 
-            <!-- MCP config highlight block -->
+            <!-- MCP config highlight block with tabs -->
             <div class="config-block">
               <div class="config-block__header">
-                <span>mcp.json</span>
-                <button class="cmd-copy" @click="copyCmd(mcpConfig)" :title="$t('install.copy')">
+                <div class="config-tabs">
+                  <button
+                    class="config-tab"
+                    :class="{ 'config-tab--active': configTab === 'local' }"
+                    @click="configTab = 'local'"
+                  >
+                    <i class="pi pi-desktop" /> {{ $t("install.s5.tab_local") }}
+                  </button>
+                  <button
+                    class="config-tab"
+                    :class="{ 'config-tab--active': configTab === 'remote' }"
+                    @click="configTab = 'remote'"
+                  >
+                    <i class="pi pi-cloud" /> {{ $t("install.s5.tab_remote") }}
+                  </button>
+                  <button
+                    class="config-tab"
+                    :class="{ 'config-tab--active': configTab === 'sse' }"
+                    @click="configTab = 'sse'"
+                  >
+                    <i class="pi pi-bolt" /> {{ $t("install.s5.tab_sse") }}
+                  </button>
+                </div>
+                <button class="cmd-copy" @click="copyCmd(mcpConfigs[configTab] ?? '')" :title="$t('install.copy')">
                   <i class="pi pi-copy" />
                 </button>
               </div>
-              <pre class="config-block__body"><code><span class="t-brace">{</span>
+
+              <div v-if="configTab === 'local'">
+                <pre class="config-block__body"><code><span class="t-brace">{</span>
   <span class="t-key">"mcpServers"</span><span class="t-colon">:</span> <span class="t-brace">{</span>
     <span class="t-key">"nezha-cyber"</span><span class="t-colon">:</span> <span class="t-brace">{</span>
       <span class="t-key">"command"</span><span class="t-colon">:</span> <span class="t-str">"./advisory"</span>
     <span class="t-brace">}</span>
   <span class="t-brace">}</span>
 <span class="t-brace">}</span></code></pre>
+              </div>
+
+              <div v-else-if="configTab === 'remote'">
+                <pre class="config-block__body"><code><span class="t-brace">{</span>
+  <span class="t-key">"mcpServers"</span><span class="t-colon">:</span> <span class="t-brace">{</span>
+    <span class="t-key">"nezha-cyber"</span><span class="t-colon">:</span> <span class="t-brace">{</span>
+      <span class="t-key">"url"</span><span class="t-colon">:</span> <span class="t-str">"https://mcp.nezhacyber.xin/mcp"</span>
+    <span class="t-brace">}</span>
+  <span class="t-brace">}</span>
+<span class="t-brace">}</span></code></pre>
+              </div>
+
+              <div v-else>
+                <pre class="config-block__body"><code><span class="t-brace">{</span>
+  <span class="t-key">"mcpServers"</span><span class="t-colon">:</span> <span class="t-brace">{</span>
+    <span class="t-key">"nezha-cyber"</span><span class="t-colon">:</span> <span class="t-brace">{</span>
+      <span class="t-key">"url"</span><span class="t-colon">:</span> <span class="t-str">"https://mcp.nezhacyber.xin/sse"</span><span class="t-comma">,</span>
+      <span class="t-key">"transportType"</span><span class="t-colon">:</span> <span class="t-str">"sse"</span>
+    <span class="t-brace">}</span>
+  <span class="t-brace">}</span>
+<span class="t-brace">}</span></code></pre>
+              </div>
+
+              <div class="config-block__hint">
+                <i class="pi pi-info-circle" />
+                <span>{{ $t(`install.s5.config_hint_${configTab}`) }}</span>
+              </div>
             </div>
 
             <div class="verify-block">
@@ -361,13 +412,32 @@ const troubleItems = [
   { qKey: "install.s6.q4", aKey: "install.s6.a4", cmd: "claude mcp add nezha-cyber ./advisory" },
 ];
 
-const mcpConfig = `{
+const configTab = ref<"local" | "remote" | "sse">("local");
+
+const mcpConfigs: Record<string, string> = {
+  local: `{
   "mcpServers": {
     "nezha-cyber": {
       "command": "./advisory"
     }
   }
-}`;
+}`,
+  remote: `{
+  "mcpServers": {
+    "nezha-cyber": {
+      "url": "https://mcp.nezhacyber.xin/mcp"
+    }
+  }
+}`,
+  sse: `{
+  "mcpServers": {
+    "nezha-cyber": {
+      "url": "https://mcp.nezhacyber.xin/sse",
+      "transportType": "sse"
+    }
+  }
+}`,
+};
 
 const tocItems = computed(() => [
   { id: "prerequisites", num: "01", label: t("install.s1.title") },
@@ -782,11 +852,62 @@ async function copyCmd(text: string) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 16px;
+  padding: 8px 12px;
   background: var(--code-bar);
   font-family: "SF Mono", "Fira Code", monospace;
   font-size: 0.78rem;
   color: var(--code-dim);
+  gap: 8px;
+}
+
+.config-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.config-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--code-dim);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  font-family: "Inter", system-ui, sans-serif;
+}
+
+.config-tab:hover {
+  background: rgba(229, 62, 62, 0.08);
+  color: var(--color-text-muted);
+}
+
+.config-tab--active {
+  background: rgba(229, 62, 62, 0.12);
+  border-color: rgba(229, 62, 62, 0.3);
+  color: var(--color-primary-light);
+}
+
+.config-block__hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 16px;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+  background: rgba(229, 62, 62, 0.04);
+  border-top: 1px solid var(--code-border);
+}
+
+.config-block__hint .pi {
+  color: var(--color-primary-light);
+  margin-top: 2px;
+  flex-shrink: 0;
 }
 
 .config-block__body {

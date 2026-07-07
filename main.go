@@ -39,8 +39,8 @@ func main() {
 
 	// 根据运行时环境选择执行模式：
 	//   - 本地模式：启动 cron 调度器 + MCP stdio 服务器（长驻进程）
-	//   - AWS Lambda MCP 模式（MCP_HTTP_MODE=true）：启动 SSE HTTP 服务器，
-	//     由 Lambda Function URL 代理，对外暴露 /sse 端点
+	//   - AWS Lambda MCP 模式（MCP_HTTP_MODE=true）：启动 Streamable HTTP 服务器，
+	//     由 Lambda Function URL 代理，对外暴露 /mcp 端点（Stateless 模式）
 	//   - AWS Lambda 同步模式（默认）：注册 Lambda 处理函数，执行一次数据同步后退出
 	if utilities.IsLocalMode() {
 		utilities.LogProgress("Main", "Startup", "运行模式=local，启动 cron+MCP stdio 服务器")
@@ -56,15 +56,15 @@ func main() {
 	}
 
 	if getEnv("MCP_HTTP_MODE", "false") == "true" {
-		utilities.LogProgress("Main", "Startup", "运行模式=lambda-mcp-http，启动 SSE HTTP 服务器")
+		utilities.LogProgress("Main", "Startup", "运行模式=lambda-mcp-http，启动 Streamable HTTP 服务器（Stateless）")
 
 		// Lambda 通过 SIGTERM 通知函数关闭，同时也响应 SIGINT（本地测试用）。
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 
-		// Lambda Function URL 通过 AWS_LAMBDA_RUNTIME_API 驱动，
-		// 但 MCP_HTTP_MODE=true 时我们绕过 Lambda 运行时，直接监听 PORT。
-		// Lambda 会将 Function URL 请求代理到 localhost:PORT。
+		// Lambda Function URL 通过 AWS_LAMBDA_RUNTIME_API 驱动。
+		// MCP_HTTP_MODE=true 时启动 Streamable HTTP 服务器（Stateless 模式），
+		// 每个 POST /mcp 请求独立处理，不依赖跨请求 session。
 		if err := runMCPHTTP(ctx); err != nil {
 			utilities.Error("fatal: %v", err)
 			os.Exit(1)
@@ -194,11 +194,11 @@ func run(ctx context.Context) error {
 	return nil
 }
 
-// runMCPHTTP 在 AWS Lambda Function URL 模式下以 SSE HTTP 传输启动 MCP 服务器。
+// runMCPHTTP 在 AWS Lambda Function URL 模式下以 Streamable HTTP 传输启动 MCP 服务器。
 // 与 run() 的区别：
 //   - 不启动 cron 调度器（数据由独立的同步 Lambda 写入）
-//   - 以 HTTP/SSE 模式运行，监听 PORT 环境变量指定的端口（默认 8080）
-//   - Lambda Function URL 将 HTTPS 请求代理到此 HTTP 服务器
+//   - 以 Streamable HTTP 模式运行（MCP 2025-03-26 规范），Lambda 环境启用 Stateless 模式
+//   - Lambda Function URL 将 HTTPS 请求代理到此 HTTP 服务器，端点为 /mcp
 //
 // 参数：
 //   - ctx : 根上下文，携带信号取消能力
@@ -301,12 +301,18 @@ func lambdaHandler(ctx context.Context, event LambdaEvent) (LambdaResponse, erro
 //
 // 返回：
 //   - error : 初始化、迁移或同步失败时返回错误
-func runLambda(ctx context.Context) error {
+func runLambda(ctx context.Context) (err error) {
+	start := time.Now()
 	utilities.LogProgress("Main", "runLambda", "正在初始化 Lambda 执行环境...")
 
-	// 为整个同步流程设置硬性截止时间：Lambda 函数超时前 10 秒主动退出，
-	// 确保有足够时间写入最后一批数据并返回响应。
-	// LAMBDA_TIMEOUT_SECONDS 默认 300（5 分钟），可通过环境变量覆盖。
+	defer func() {
+		if r := recover(); r != nil {
+			utilities.LogError("Main", "runLambda",
+				fmt.Errorf("panic recovered: %v", r), time.Since(start), "step=recover")
+			err = fmt.Errorf("运行时发生未预期错误: %v", r)
+		}
+	}()
+
 	timeoutSec := 300
 	if v := getEnv("LAMBDA_TIMEOUT_SECONDS", ""); v != "" {
 		if n, err := fmt.Sscanf(v, "%d", &timeoutSec); n != 1 || err != nil {
@@ -327,11 +333,6 @@ func runLambda(ctx context.Context) error {
 
 	timezone := getEnv("DB_TIMEZONE", "Asia/Shanghai")
 
-	// Lambda 环境下收紧各项超时参数：
-	//   - 单次 HTTP 请求超时 10s（原 30s）
-	//   - 重试次数降为 2（原 5），避免单个失败请求消耗过多时间
-	//   - 重试退避降为 1s（原 2s）
-	//   - MaxPages=5 限制每次同步页数，防止单次调用超时
 	scraperCfg := &services.AdvisoryScraperConfig{
 		MaxPages:       5,
 		RequestTimeout: 10 * time.Second,
@@ -364,13 +365,13 @@ func runLambda(ctx context.Context) error {
 		utilities.LogError("Main", "runLambda", err, 0, "step=NewAdvisoryJob")
 		return fmt.Errorf("初始化定时任务失败: %w", err)
 	}
+	defer advisoryJob.Stop()
 
 	if err := advisoryJob.MigrateAll(ctx); err != nil {
 		utilities.LogError("Main", "runLambda", err, 0, "step=MigrateAll")
 		return fmt.Errorf("数据库迁移失败: %w", err)
 	}
 
-	// Lambda 模式下直接执行一次全量同步，不启动 cron 调度器。
 	advisoryJob.RunNow(ctx)
 
 	utilities.LogProgress("Main", "runLambda", "Lambda 数据同步执行完毕",

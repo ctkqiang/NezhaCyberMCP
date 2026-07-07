@@ -3,6 +3,7 @@ BUILD_DIR       := .
 GO_FLAGS        := -trimpath -ldflags="-s -w"
 LAMBDA_ZIP      := bootstrap.zip
 LAMBDA_ZIP_ARM  := bootstrap-arm64.zip
+LAMBDA_FUNCTION := NezhaCyberMCP
 
 # SECRET_ARN: ARN of the AWS Secrets Manager secret that holds application config.
 # Resolution order (first non-empty value wins):
@@ -19,7 +20,11 @@ S3_ENV_BUCKET   ?= $(shell grep -E '^S3_ENV_BUCKET=' .env 2>/dev/null | cut -d= 
 S3_ENV_KEY      ?= $(shell grep -E '^S3_ENV_KEY=' .env 2>/dev/null | cut -d= -f2- | grep -v '^x\+$$')
 AWS_REGION      ?= $(shell grep -E '^AWS_REGION=' .env 2>/dev/null | cut -d= -f2- | grep -v '^x\+$$')
 
-.PHONY: all run build clean test lint lambda lambda-arm64 _env_sh help
+# AWS_CLI: path to the AWS CLI binary.
+# Defaults to /usr/local/bin/aws; override if installed elsewhere.
+AWS_CLI         ?= /usr/local/bin/aws
+
+.PHONY: all run build clean test lint lambda lambda-arm64 _env_sh deploy deploy-arm64 help
 
 all: build
 
@@ -84,8 +89,9 @@ lambda: _env_sh
 	rm -f bootstrap env.sh
 	@echo "Lambda deployment package ready (x86_64): $(LAMBDA_ZIP)"
 	@echo "Set Lambda handler to: env.sh"
+	aws lambda update-function-code  --function-name  $(LAMBDA_FUNCTION) --zip-file fileb://$(LAMBDA_ZIP)
 
-# lambda-arm64: build arm64 Lambda deployment package (Graviton2, lower cost).
+	# lambda-arm64: build arm64 Lambda deployment package (Graviton2, lower cost).
 #
 # Usage:
 #   make lambda-arm64
@@ -98,6 +104,66 @@ lambda-arm64: _env_sh
 	@echo "Lambda deployment package ready (arm64): $(LAMBDA_ZIP_ARM)"
 	@echo "Set Lambda handler to: env.sh"
 
+# deploy: build x86_64 bootstrap, package, and upload to AWS Lambda via AWS CLI.
+#
+# This is the one-command deployment target. It:
+#   1. Generates env.sh with configuration identifiers
+#   2. Cross-compiles the Go binary for linux/amd64
+#   3. Packages bootstrap + env.sh into a zip
+#   4. Uploads the zip to the Lambda function via `aws lambda update-function-code`
+#   5. Waits for the update to complete
+#   6. Cleans up local build artifacts
+#
+# Prerequisites:
+#   - AWS CLI installed and configured (credentials in ~/.aws or environment)
+#   - AWS_REGION set in .env or as environment variable
+#   - Lambda function $(LAMBDA_FUNCTION) must already exist
+#
+# Usage:
+#   make deploy                                    # reads config from .env
+#   AWS_REGION=ap-east-1 make deploy               # explicit region override
+#   LAMBDA_FUNCTION=MyFunc make deploy             # deploy to a different function
+deploy: lambda
+	@if [ -z "$(AWS_REGION)" ]; then \
+		echo "ERROR: AWS_REGION is not set. Set it in .env or pass AWS_REGION=<region> make deploy"; \
+		exit 1; \
+	fi
+	@echo "Uploading $(LAMBDA_ZIP) to Lambda function $(LAMBDA_FUNCTION) in $(AWS_REGION)..."
+	$(AWS_CLI) lambda update-function-code \
+		--function-name $(LAMBDA_FUNCTION) \
+		--region $(AWS_REGION) \
+		--zip-file fileb://$(LAMBDA_ZIP)
+	@echo "Waiting for Lambda function update to complete..."
+	$(AWS_CLI) lambda wait function-updated \
+		--function-name $(LAMBDA_FUNCTION) \
+		--region $(AWS_REGION)
+	@echo "Deploy complete. Function $(LAMBDA_FUNCTION) updated in $(AWS_REGION)."
+	rm -f $(LAMBDA_ZIP)
+
+# deploy-arm64: build arm64 bootstrap, package, and upload to AWS Lambda via AWS CLI.
+#
+# Same as deploy but targets Graviton2 (arm64) for lower cost.
+# Ensure the Lambda function architecture is set to arm64 in AWS console.
+#
+# Usage:
+#   make deploy-arm64
+deploy-arm64: lambda-arm64
+	@if [ -z "$(AWS_REGION)" ]; then \
+		echo "ERROR: AWS_REGION is not set. Set it in .env or pass AWS_REGION=<region> make deploy-arm64"; \
+		exit 1; \
+	fi
+	@echo "Uploading $(LAMBDA_ZIP_ARM) to Lambda function $(LAMBDA_FUNCTION) in $(AWS_REGION)..."
+	$(AWS_CLI) lambda update-function-code \
+		--function-name $(LAMBDA_FUNCTION) \
+		--region $(AWS_REGION) \
+		--zip-file fileb://$(LAMBDA_ZIP_ARM)
+	@echo "Waiting for Lambda function update to complete..."
+	$(AWS_CLI) lambda wait function-updated \
+		--function-name $(LAMBDA_FUNCTION) \
+		--region $(AWS_REGION)
+	@echo "Deploy complete. Function $(LAMBDA_FUNCTION) updated in $(AWS_REGION) (arm64)."
+	rm -f $(LAMBDA_ZIP_ARM)
+
 clean:
 	rm -f $(BUILD_DIR)/$(BINARY) bootstrap env.sh $(LAMBDA_ZIP) $(LAMBDA_ZIP_ARM)
 
@@ -109,7 +175,10 @@ help:
 	@echo "  lint           Run golangci-lint"
 	@echo "  lambda         Build x86_64 Lambda zip (reads SECRET_ARN from .env)"
 	@echo "  lambda-arm64   Build arm64 Lambda zip  (reads SECRET_ARN from .env)"
+	@echo "  deploy         Build + upload x86_64 bootstrap to Lambda via AWS CLI"
+	@echo "  deploy-arm64   Build + upload arm64 bootstrap to Lambda via AWS CLI"
 	@echo "  clean          Remove build artifacts"
 	@echo ""
-	@echo "Override example:"
+	@echo "Override examples:"
 	@echo "  SECRET_ARN=arn:aws:secretsmanager:ap-east-1:123:secret:name make lambda"
+	@echo "  AWS_REGION=ap-east-1 LAMBDA_FUNCTION=MyFunc make deploy"

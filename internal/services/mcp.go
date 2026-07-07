@@ -64,14 +64,26 @@ func (s *MCPServer) SetDB(db *gorm.DB) {
 	s.actions.SetDB(db)
 }
 
-// RunHTTP 以 SSE HTTP 传输模式启动 MCP 服务器。
+// RunHTTP 以 Streamable HTTP + SSE 双传输模式启动 MCP 服务器。
+//
+// 同时注册两种 HTTP 传输端点：
+//   - /mcp : Streamable HTTP 传输（MCP 2025-03-26 规范），支持 Stateless 模式
+//   - /sse : SSE 传输（MCP 2024-11-05 规范），兼容旧版客户端（如 Trae IDE SSE 模式）
+//
+// Streamable HTTP 的优势：
+//   - 每个 POST 请求独立处理，不依赖长连接维持 session
+//   - Stateless 模式下完美适配 AWS Lambda 无状态架构
+//   - 客户端通过 POST /mcp 发送 JSON-RPC 请求，响应以 SSE 或 JSON 返回
+//
+// SSE 传输的兼容性：
+//   - 客户端通过 GET /sse 建立 SSE 长连接，接收 endpoint 事件后通过 POST 发送消息
+//   - 兼容 Trae IDE、Cursor 等使用旧版 MCP SSE 协议的客户端
 //
 // 运行模式自动检测：
 //   - AWS Lambda 环境（AWS_LAMBDA_RUNTIME_API 存在）：使用 lambdaurl.Wrap 将
 //     标准 http.Handler 适配为 Lambda Function URL 处理函数，由 Lambda 运行时驱动。
+//     启用 Stateless 模式，每个请求创建独立 session，请求结束后自动清理。
 //   - 本地环境：启动标准 net/http 服务器，监听 addr 指定的地址。
-//
-// SSE 端点挂载在 /sse，POST 消息端点由 SDK 自动管理。
 //
 // 参数：
 //   - ctx  : 根上下文，取消时服务器停止
@@ -82,21 +94,40 @@ func (s *MCPServer) SetDB(db *gorm.DB) {
 func (s *MCPServer) RunHTTP(ctx context.Context, addr string) error {
 	utilities.LogStart(mcpComponent, "RunHTTP")
 
-	handler := mcp.NewSSEHandler(
+	isLambda := os.Getenv("AWS_LAMBDA_RUNTIME_API") != ""
+
+	// Streamable HTTP 传输（MCP 2025-03-26 规范）。
+	// Lambda 环境启用 Stateless 模式：每个请求独立处理，不维护跨请求 session。
+	streamableHandler := mcp.NewStreamableHTTPHandler(
 		func(_ *http.Request) *mcp.Server { return s.server },
-		nil,
+		&mcp.StreamableHTTPOptions{
+			Stateless:                  isLambda,
+			DisableLocalhostProtection: isLambda,
+		},
+	)
+
+	// SSE 传输（MCP 2024-11-05 规范）。
+	// 兼容旧版客户端，GET /sse 建立 SSE 流，POST /sse 发送消息。
+	sseHandler := mcp.NewSSEHandler(
+		func(_ *http.Request) *mcp.Server { return s.server },
+		&mcp.SSEOptions{
+			DisableLocalhostProtection: isLambda,
+		},
 	)
 
 	mux := http.NewServeMux()
-	mux.Handle("/sse", handler)
-	mux.Handle("/", handler)
+	mux.Handle("/mcp", streamableHandler)
+	mux.Handle("/sse", sseHandler)
+	mux.Handle("/sse/", sseHandler)
+	mux.Handle("/", streamableHandler)
 
 	// Lambda Function URL 环境：使用 lambdaurl.Wrap 适配器。
 	// Lambda 运行时直接调用 handler，无需监听 TCP 端口。
-	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
+	if isLambda {
 		utilities.LogProgress(mcpComponent, "RunHTTP",
-			"MCP SSE 服务器已就绪（Lambda Function URL 模式）",
-			"endpoint=/sse",
+			"MCP 双传输服务器已就绪（Lambda Function URL Stateless 模式）",
+			"streamable=/mcp",
+			"sse=/sse",
 		)
 		lambda.StartWithOptions(
 			lambdaurl.Wrap(mux),
@@ -117,9 +148,10 @@ func (s *MCPServer) RunHTTP(ctx context.Context, addr string) error {
 	}()
 
 	utilities.LogProgress(mcpComponent, "RunHTTP",
-		"MCP SSE 服务器已就绪（本地模式）",
+		"MCP 双传输服务器已就绪（本地模式）",
 		"addr="+addr,
-		"endpoint=/sse",
+		"streamable=/mcp",
+		"sse=/sse",
 	)
 
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

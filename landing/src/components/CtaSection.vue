@@ -30,10 +30,18 @@
                 </button>
                 <button
                   class="code-tab"
-                  :class="{ 'code-tab--active': activeTab === 'lambda' }"
-                  @click="activeTab = 'lambda'"
+                  
+                  :class="{ 'code-tab--active': activeTab === 'remote' }"
+                  @click="activeTab = 'remote'"
                 >
-                  <i class="pi pi-cloud" /> {{ $t("cta.tab_lambda") }}
+                  <i class="pi pi-cloud" /> {{ $t("cta.tab_remote") }}
+                </button>
+                <button
+                  class="code-tab"
+                  :class="{ 'code-tab--active': activeTab === 'sse' }"
+                  @click="activeTab = 'sse'"
+                >
+                  <i class="pi pi-bolt" /> {{ $t("cta.tab_sse") }}
                 </button>
               </div>
               <button class="code-copy" @click="copy" :title="copied ? 'Copied!' : 'Copy'">
@@ -51,11 +59,22 @@
 <span class="t-brace">}</span></code></pre>
             </div>
 
+            <div v-else-if="activeTab === 'remote'">
+              <pre class="code-block__body"><code><span class="t-brace">{</span>
+  <span class="t-key">"mcpServers"</span><span class="t-colon">:</span> <span class="t-brace">{</span>
+    <span class="t-key">"nezha-cyber"</span><span class="t-colon">:</span> <span class="t-brace">{</span>
+      <span class="t-key">"url"</span><span class="t-colon">:</span> <span class="t-str">"https://mcp.nezhacyber.xin/mcp"</span>
+    <span class="t-brace">}</span>
+  <span class="t-brace">}</span>
+<span class="t-brace">}</span></code></pre>
+            </div>
+
             <div v-else>
               <pre class="code-block__body"><code><span class="t-brace">{</span>
   <span class="t-key">"mcpServers"</span><span class="t-colon">:</span> <span class="t-brace">{</span>
     <span class="t-key">"nezha-cyber"</span><span class="t-colon">:</span> <span class="t-brace">{</span>
-      <span class="t-key">"url"</span><span class="t-colon">:</span> <span class="t-str">"https://mcp.nezhacyber.xin/sse"</span>
+      <span class="t-key">"url"</span><span class="t-colon">:</span> <span class="t-str">"https://mcp.nezhacyber.xin/sse"</span><span class="t-comma">,</span>
+      <span class="t-key">"transportType"</span><span class="t-colon">:</span> <span class="t-str">"sse"</span>
     <span class="t-brace">}</span>
   <span class="t-brace">}</span>
 <span class="t-brace">}</span></code></pre>
@@ -69,7 +88,7 @@
 
 <script setup lang="ts">
 const copied = ref(false);
-const activeTab = ref<"local" | "lambda">("local");
+const activeTab = ref<"local" | "remote" | "sse">("local");
 
 const localConfig = `{
   "mcpServers": {
@@ -79,17 +98,31 @@ const localConfig = `{
   }
 }`;
 
-const lambdaConfig = `{
+const remoteConfig = `{
   "mcpServers": {
     "nezha-cyber": {
-      "url": "https://mcp.nezhacyber.xin/sse"
+      "url": "https://mcp.nezhacyber.xin/mcp"
     }
   }
 }`;
 
+const sseConfig = `{
+  "mcpServers": {
+    "nezha-cyber": {
+      "url": "https://mcp.nezhacyber.xin/sse",
+      "transportType": "sse"
+    }
+  }
+}`;
+
+const configMap: Record<string, string> = {
+  local: localConfig,
+  remote: remoteConfig,
+  sse: sseConfig,
+};
+
 async function copy() {
-  const text = activeTab.value === "local" ? localConfig : lambdaConfig;
-  await navigator.clipboard.writeText(text);
+  await navigator.clipboard.writeText(configMap[activeTab.value] ?? '');
   copied.value = true;
   setTimeout(() => (copied.value = false), 2000);
 }

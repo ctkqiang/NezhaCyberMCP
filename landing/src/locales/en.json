@@ -86,7 +86,8 @@
     "button": "View Setup Guide",
     "config_title": "Add to your MCP config — that's it",
     "tab_local": "Local",
-    "tab_lambda": "AWS Lambda"
+    "tab_remote": "Remote",
+    "tab_sse": "SSE"
   },
   "install": {
     "badge": "Installation Guide",
@@ -151,10 +152,16 @@
       "step2_title": "Build the Binary",
       "step2_desc": "Run `make build` to compile the Go binary. The output binary is named `advisory`.",
       "step3_title": "Configure MCP",
-      "step3_desc": "Add the config block below to your AI assistant's MCP configuration file (e.g. ~/.claude/mcp.json or Trae's MCP settings).",
+      "step3_desc": "Add the config block below to your AI assistant's MCP configuration file (e.g. ~/.claude/mcp.json or Trae's MCP settings). Choose the connection mode that fits your setup.",
       "step3_note": "The `./advisory` path must be the absolute or relative path to the compiled binary on your machine.",
       "step4_title": "Start the Server",
       "step4_desc": "Run `make run` to start the MCP server. It will begin syncing CVE data in the background.",
+      "tab_local": "Local",
+      "tab_remote": "Remote",
+      "tab_sse": "SSE",
+      "config_hint_local": "Runs the binary locally via stdio. Best for development — no network required.",
+      "config_hint_remote": "Connects to the hosted server via Streamable HTTP (MCP 2025-03-26 spec). Recommended for production.",
+      "config_hint_sse": "Connects via Server-Sent Events. Use this if your client does not support Streamable HTTP.",
       "verify": "Open your AI assistant and ask: 'What are the latest CRITICAL CVEs?' — it should call the `whats_new` tool and return real data."
     },
     "s6": {

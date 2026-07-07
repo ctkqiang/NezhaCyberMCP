@@ -86,7 +86,8 @@
     "button": "查看配置指南",
     "config_title": "添加到你的 MCP 配置——就这么简单",
     "tab_local": "本地运行",
-    "tab_lambda": "AWS Lambda"
+    "tab_remote": "远程连接",
+    "tab_sse": "SSE"
   },
   "install": {
     "badge": "安装指南",
@@ -151,10 +152,16 @@
       "step2_title": "编译二进制文件",
       "step2_desc": "运行 `make build` 编译 Go 二进制文件，输出文件名为 `advisory`。",
       "step3_title": "配置 MCP",
-      "step3_desc": "将下方配置块添加到 AI 助手的 MCP 配置文件中（如 ~/.claude/mcp.json 或 Trae 的 MCP 设置）。",
+      "step3_desc": "将下方配置块添加到 AI 助手的 MCP 配置文件中（如 ~/.claude/mcp.json 或 Trae 的 MCP 设置）。根据你的使用场景选择连接方式。",
       "step3_note": "`./advisory` 路径必须是编译后二进制文件在你机器上的绝对路径或相对路径。",
       "step4_title": "启动服务器",
       "step4_desc": "运行 `make run` 启动 MCP 服务器，它将在后台开始同步 CVE 数据。",
+      "tab_local": "本地运行",
+      "tab_remote": "远程连接",
+      "tab_sse": "SSE",
+      "config_hint_local": "通过 stdio 在本地运行二进制文件，适合开发环境，无需网络连接。",
+      "config_hint_remote": "通过 Streamable HTTP（MCP 2025-03-26 规范）连接托管服务器，推荐用于生产环境。",
+      "config_hint_sse": "通过 Server-Sent Events 连接。如果你的客户端不支持 Streamable HTTP，请使用此方式。",
       "verify": "打开 AI 助手并询问：「最新的 CRITICAL 级别 CVE 有哪些？」——它应调用 `whats_new` 工具并返回真实数据。"
     },
     "s6": {
