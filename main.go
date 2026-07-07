@@ -382,10 +382,14 @@ func runLambda(ctx context.Context) error {
 // buildDBConfig 根据已解析的运行时环境类型构造 DatabaseConfiguration。
 //
 // 优先级（从高到低）：
-//  1. DB_SQLITE=true：无论环境如何，使用 SQLite，固定路径 /tmp/nezha_cyber.db。
-//     适用于 Lambda 无状态场景或本地快速测试，无需任何外部数据库。
-//  2. AWS 环境（DBEnvAWS）：使用 Amazon Aurora DSQL，从 DSQL_ENDPOINT 读取端点。
-//  3. 本地环境（DBEnvLocal）：使用 PostgreSQL，从 DB_* 环境变量读取连接参数。
+//  1. AWS 环境（DBEnvAWS）：优先使用 Amazon Aurora DSQL（DSQL_ENDPOINT），
+//     其次使用远程 PostgreSQL（DB_HOST），最后回退到 SQLite（仅用于测试）。
+//  2. 本地环境（DBEnvLocal）：优先使用 PostgreSQL（DB_HOST），
+//     其次使用 SQLite（DB_SQLITE=true）。
+//
+// 重要限制：
+//   - AWS 环境中 DB_HOST=localhost 会被视为无效配置，强制回退到 Aurora DSQL 或 SQLite。
+//   - AWS 环境中 DB_SQLITE=true 仅在没有其他有效数据库配置时生效。
 //
 // 参数：
 //   - env : 由 utilities.ResolveDBEnvironment() 返回的环境类型
@@ -393,14 +397,7 @@ func runLambda(ctx context.Context) error {
 // 返回：
 //   - services.DatabaseConfiguration : 填充完毕的数据库连接配置
 func buildDBConfig(env utilities.DBEnvironment) services.DatabaseConfiguration {
-	if getEnv("DB_SQLITE", "false") == "true" {
-		utilities.LogProgress("Main", "buildDBConfig", "数据库驱动=SQLite",
-			fmt.Sprintf("path=%s", "/tmp/nezha_cyber.db"),
-		)
-		return services.DatabaseConfiguration{
-			Type: services.SQLite,
-		}
-	}
+	isSQLiteEnabled := getEnv("DB_SQLITE", "false") == "true"
 
 	base := services.DatabaseConfiguration{
 		Host:            getEnv("DB_HOST", "localhost"),
@@ -416,27 +413,61 @@ func buildDBConfig(env utilities.DBEnvironment) services.DatabaseConfiguration {
 	switch env {
 	case utilities.DBEnvAWS:
 		dsqlEndpoint := getEnv("DSQL_ENDPOINT", "")
-		if dsqlEndpoint == "" {
-			// DSQL_ENDPOINT 未配置，自动回退到 SQLite。
-			// 这允许 Lambda 在没有外部数据库的情况下正常运行（数据存储在 /tmp，重启后清空）。
-			utilities.LogProgress("Main", "buildDBConfig",
-				"DSQL_ENDPOINT 未设置，自动回退到 SQLite",
+
+		if dsqlEndpoint != "" {
+			base.Type = services.AmazonAuroraDSQL
+			base.Host = dsqlEndpoint
+			base.AWSRegion = utilities.AWSRegion("us-east-1")
+			base.Password = ""
+			utilities.LogProgress("Main", "buildDBConfig", "数据库驱动=AmazonAuroraDSQL",
+				fmt.Sprintf("endpoint=%s", base.Host),
+				fmt.Sprintf("region=%s", base.AWSRegion),
+			)
+			return base
+		}
+
+		if base.Host == "localhost" || base.Host == "127.0.0.1" {
+			utilities.LogWarn("Main", "buildDBConfig",
+				"AWS 环境中 DB_HOST=localhost 无效，回退到 SQLite",
+				0,
+				"env=aws",
+				"host=localhost",
+			)
+		} else if base.Host != "" && !isSQLiteEnabled {
+			base.Type = services.PostgreSQL
+			utilities.LogProgress("Main", "buildDBConfig", "数据库驱动=PostgreSQL（AWS 远程连接）",
+				fmt.Sprintf("host=%s", base.Host),
+				fmt.Sprintf("port=%s", base.Port),
+			)
+			return base
+		}
+
+		if isSQLiteEnabled {
+			utilities.LogProgress("Main", "buildDBConfig", "数据库驱动=SQLite（AWS 测试模式）",
+				fmt.Sprintf("path=%s", "/tmp/nezha_cyber.db"),
+			)
+		} else {
+			utilities.LogWarn("Main", "buildDBConfig",
+				"AWS 环境中未配置 DSQL_ENDPOINT 和有效 DB_HOST，自动回退到 SQLite",
+				0,
+				"env=aws",
+				"path=/tmp/nezha_cyber.db",
+			)
+		}
+		return services.DatabaseConfiguration{
+			Type: services.SQLite,
+		}
+
+	default:
+		if isSQLiteEnabled {
+			utilities.LogProgress("Main", "buildDBConfig", "数据库驱动=SQLite（本地测试模式）",
 				fmt.Sprintf("path=%s", "/tmp/nezha_cyber.db"),
 			)
 			return services.DatabaseConfiguration{
 				Type: services.SQLite,
 			}
 		}
-		base.Type = services.AmazonAuroraDSQL
-		base.Host = dsqlEndpoint
-		base.AWSRegion = utilities.AWSRegion("us-east-1")
-		base.Password = ""
-		utilities.LogProgress("Main", "buildDBConfig", "数据库驱动=AmazonAuroraDSQL",
-			fmt.Sprintf("endpoint=%s", base.Host),
-			fmt.Sprintf("region=%s", base.AWSRegion),
-		)
 
-	default:
 		base.Type = services.PostgreSQL
 		utilities.LogProgress("Main", "buildDBConfig", "数据库驱动=PostgreSQL",
 			fmt.Sprintf("host=%s", base.Host),

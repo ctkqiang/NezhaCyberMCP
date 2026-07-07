@@ -50,7 +50,7 @@ var requiredKeys = []string{
 //   - ctx : 根上下文，用于 S3 / Secrets Manager API 调用超时控制
 //
 // 返回：
-//   - error : 必需键缺失时返回包装后的错误，成功时返回 nil
+//   - error : 配置加载失败或必需键缺失时返回包装后的错误，成功时返回 nil
 func LoadConfig(ctx context.Context) error {
 	start := time.Now()
 	LogStart(configLoaderComponent, "LoadConfig")
@@ -63,7 +63,10 @@ func LoadConfig(ctx context.Context) error {
 			)
 		}
 	} else {
-		loadAWSConfig(ctx, start)
+		if err := loadAWSConfig(ctx, start); err != nil {
+			LogError(configLoaderComponent, "LoadConfig", err, time.Since(start), "step=loadAWSConfig")
+			return fmt.Errorf("AWS 配置加载失败: %w", err)
+		}
 	}
 
 	if err := validateRequiredKeys(); err != nil {
@@ -85,7 +88,10 @@ func LoadConfig(ctx context.Context) error {
 // 参数：
 //   - ctx   : 根上下文
 //   - start : 外层计时起点，用于日志输出耗时
-func loadAWSConfig(ctx context.Context, start time.Time) {
+//
+// 返回：
+//   - error : 所有配置来源均失败时返回错误，成功时返回 nil
+func loadAWSConfig(ctx context.Context, start time.Time) error {
 	// 第一优先级：S3 .env 文件。
 	if getS3Bucket() != "" && getS3Key() != "" {
 		if err := loadFromS3Env(ctx); err != nil {
@@ -94,7 +100,7 @@ func loadAWSConfig(ctx context.Context, start time.Time) {
 				time.Since(start), "source=s3",
 			)
 		} else {
-			return
+			return nil
 		}
 	}
 
@@ -106,14 +112,17 @@ func loadAWSConfig(ctx context.Context, start time.Time) {
 				time.Since(start), "source=secrets-manager",
 			)
 		} else {
-			return
+			return nil
 		}
 	}
 
 	// 第三优先级：Lambda 系统环境变量（IAM 执行角色自动注入，无需任何操作）。
+	// 在此阶段不返回错误，因为系统环境变量可能已包含必要的配置。
+	// 最终校验由 validateRequiredKeys 在 LoadConfig 中统一执行。
 	LogProgress(configLoaderComponent, "loadAWSConfig",
 		"使用 Lambda 系统环境变量（IAM 执行角色注入）",
 	)
+	return nil
 }
 
 // loadFromDotEnv 从本地 .env 文件加载配置到进程环境变量。
@@ -341,17 +350,22 @@ func injectSecretToEnv(secretJSON string) error {
 // validateRequiredKeys 校验所有必需的环境变量键是否存在且非空。
 // 在 LoadConfig 的最后阶段调用，无论配置来源如何都会执行。
 //
+// 校验规则：
+//   - 环境变量必须存在且非空字符串
+//   - 环境变量值不能是占位符（如 "xxxxxxxxxx"、"multiple x" 等）
+//
 // 返回：
-//   - error : 任意必需键缺失时返回包含所有缺失键名的错误
+//   - error : 任意必需键缺失或值为无效占位符时返回包含所有无效键名的错误
 func validateRequiredKeys() error {
-	var missing []string
+	var invalid []string
 	for _, key := range requiredKeys {
-		if os.Getenv(key) == "" {
-			missing = append(missing, key)
+		val := os.Getenv(key)
+		if val == "" || IsInvalidPlaceholder(val) {
+			invalid = append(invalid, key)
 		}
 	}
-	if len(missing) > 0 {
-		return fmt.Errorf("缺少必需的环境变量: %v", missing)
+	if len(invalid) > 0 {
+		return fmt.Errorf("缺少必需的环境变量或值为无效占位符: %v", invalid)
 	}
 	return nil
 }

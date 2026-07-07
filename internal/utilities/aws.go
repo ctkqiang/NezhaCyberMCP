@@ -77,6 +77,9 @@ func AWSRegion(fallback string) string {
 //     涵盖："multiple x", "multiple xxx", "muleiplte x" 等占位符形式
 //  3. 整个字符串由同一个字符重复三次或以上组成
 //     涵盖："xxx", "xxxxxxxxxxx" 等纯重复占位符
+//
+// 返回：
+//   - bool : 值为无效占位符时返回 true，有效值时返回 false
 func isInvalidAWSCredential(v string) bool {
 	if v == "" {
 		return true
@@ -103,6 +106,18 @@ func isInvalidAWSCredential(v string) bool {
 	}
 
 	return false
+}
+
+// IsInvalidPlaceholder 判断一个字符串值是否为无效占位符。
+// 此函数与 isInvalidAWSCredential 逻辑相同，但作为导出函数供其他模块使用。
+//
+// 参数：
+//   - v : 待检查的字符串值
+//
+// 返回：
+//   - bool : 值为无效占位符时返回 true，有效值时返回 false
+func IsInvalidPlaceholder(v string) bool {
+	return isInvalidAWSCredential(v)
 }
 
 // awsEnv 读取指定环境变量的值；若未设置或为空则返回 fallback。
